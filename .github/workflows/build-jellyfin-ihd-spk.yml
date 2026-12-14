@@ -118,9 +118,17 @@ jobs:
           cd "${SRCROOT}"
           git clone --depth 1 --branch "intel-media-${MD}" https://github.com/intel/media-driver.git
           export PKG_CONFIG_PATH="${STAGING}/lib/pkgconfig:${STAGING}/lib64/pkgconfig:${PKG_CONFIG_PATH}"
+          # 22.x 的 putSurface 代码要求 X11_FOUND 宏（与 libva 是否带 X11 无关），
+          # 否则 DDI_MEDIA_CONTEXT 里没有 dri_output 成员，编译直接失败
+          EXTRA_FLAGS=""
+          if [ "${MD%%.*}" -lt 23 ]; then
+            EXTRA_FLAGS="-DX11_FOUND"
+            echo "老版本驱动：追加 ${EXTRA_FLAGS}"
+          fi
           cmake -S media-driver -B media-driver/build \
             -DCMAKE_INSTALL_PREFIX="${STAGING}" \
             -DCMAKE_PREFIX_PATH="${STAGING}" \
+            -DCMAKE_CXX_FLAGS="${EXTRA_FLAGS}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DLIBVA_DRIVERS_PATH="${STAGING}/lib/dri" \
             -DBUILD_CMRTLIB=OFF \
