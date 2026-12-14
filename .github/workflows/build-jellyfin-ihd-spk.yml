@@ -63,6 +63,10 @@ jobs:
       - name: 安装编译依赖
         run: |
           set -e
+          # bullseye 已迁入 archive.debian.org，官方 deb.debian.org 上的包文件已 404
+          rm -rf /var/lib/apt/lists/*
+          printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+          printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/99archive
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config autoconf automake libtool \
