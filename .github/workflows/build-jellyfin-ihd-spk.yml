@@ -89,6 +89,9 @@ jobs:
           ./configure --prefix="${STAGING}" --disable-x11 --disable-wayland --disable-glx
           make -j"$(nproc)"
           make install
+          # 老版本 iHD(<=22.x) 仍要 include va/va_dricommon.h，
+          # 但 libva 在 --disable-x11 时不安装这个头文件，手工补上
+          cp va/x11/va_dricommon.h "${STAGING}/include/va/" 2>/dev/null || true
           echo "=== libva 产物 ==="
           ls -l "${STAGING}"/lib/libva*
 
