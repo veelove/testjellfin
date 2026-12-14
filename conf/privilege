@@ -3,5 +3,6 @@
     "run-as": "package"
   },
   "username": "VUM-SPK",
-  "groupname": "VUM-SPK"
+  "groupname": "VUM-SPK",
+  "join-groupname": "videodriver"
 }
