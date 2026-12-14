@@ -26,6 +26,11 @@ if [ -d "$PKG_DEST/ihd/dri" ]; then
     export LD_LIBRARY_PATH="$PKG_DEST/ihd/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
+# DSM 不自带 libicu，.NET 运行时启动必需，随套件分发在 icu/ 下
+if [ -d "$PKG_DEST/icu" ]; then
+    export LD_LIBRARY_PATH="$PKG_DEST/icu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 is_running() {
     [ -f "$PID_FILE" ] || return 1
     pid=$(cat "$PID_FILE" 2>/dev/null)

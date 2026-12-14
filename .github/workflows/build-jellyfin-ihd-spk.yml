@@ -72,7 +72,7 @@ jobs:
             build-essential cmake pkg-config autoconf automake libtool \
             libdrm-dev libx11-dev libxext-dev libxfixes-dev \
             python3 python3-mako python3-pil \
-            git ca-certificates wget curl xz-utils file binutils
+            git ca-certificates wget curl xz-utils file binutils libicu67
           echo "glibc: $(ldd --version | head -1)"
           echo "cmake: $(cmake --version | head -1)"
           mkdir -p "${STAGING}" "${SRCROOT}"
@@ -194,6 +194,12 @@ jobs:
           strip --strip-unneeded pkg/ihd/dri/*.so pkg/ihd/lib/*.so* 2>/dev/null || true
           echo "=== strip 后 ==="
           ls -lh pkg/ihd/dri pkg/ihd/lib
+
+          # DSM 不自带 libicu，.NET 运行时起不来（Couldn't find a valid ICU package）
+          mkdir -p pkg/icu
+          cp -L /usr/lib/x86_64-linux-gnu/libicu*.so.* pkg/icu/
+          echo "=== 套件内 ICU ==="
+          ls -lh pkg/icu
 
       # ---------------- 6. 生成图标 + 打包 ----------------
       - name: 生成图标
