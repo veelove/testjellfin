@@ -190,6 +190,11 @@ jobs:
           echo "=== 套件内驱动 ==="
           ls -lh pkg/ihd/dri pkg/ihd/lib
 
+          # 驱动带 370MB+ 调试符号，strip 掉后 SPK 能小两个数量级
+          strip --strip-unneeded pkg/ihd/dri/*.so pkg/ihd/lib/*.so* 2>/dev/null || true
+          echo "=== strip 后 ==="
+          ls -lh pkg/ihd/dri pkg/ihd/lib
+
       # ---------------- 6. 生成图标 + 打包 ----------------
       - name: 生成图标
         run: |

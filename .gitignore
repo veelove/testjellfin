@@ -6,3 +6,5 @@ package.tgz
 pkg/jellyfin/
 pkg/ffmpeg/
 pkg/ihd/
+*.spk
+*.zip
