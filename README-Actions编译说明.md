@@ -24,6 +24,7 @@
 |---|---|---|
 | libva_version | `2.20.0` | 默认即可 |
 | media_driver_version | `23.1.1` | 默认即可，和你容器里那版对照 |
+| gmmlib_version | `22.3.5` | 默认即可，iHD 的编译依赖 |
 | jellyfin_spk_url | **留空先试**，失败了手动填 | 见下方说明 |
 | syno_arch | `epyc7002` | SA6400 的架构标识 |
 | syno_min_ver | `7.0-40000` | 默认即可 |

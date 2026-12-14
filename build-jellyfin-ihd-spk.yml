@@ -20,6 +20,10 @@ on:
         description: "Intel media-driver (iHD) 版本"
         required: false
         default: "23.1.1"
+      gmmlib_version:
+        description: "Intel gmmlib 版本（iHD 编译依赖）"
+        required: false
+        default: "22.3.5"
       jellyfin_spk_url:
         description: "Jellyfin SPK 源地址（留空用默认 SynoCommunity）"
         required: false
@@ -81,7 +85,27 @@ jobs:
           echo "=== libva 产物 ==="
           ls -l ${STAGING}/lib/ | grep -E "libva" || true
 
-      # ---------------- 2. 编译 media-driver (iHD) ----------------
+      # ---------------- 2. 编译 gmmlib（iHD 的编译依赖） ----------------
+      - name: 编译 Intel gmmlib
+        run: |
+          set -e
+          cd ${GITHUB_WORKSPACE}/src
+          GMMLIB=${{ github.event.inputs.gmmlib_version }}
+          echo "编译 gmmlib ${GMMLIB}"
+
+          git clone --depth 1 --branch intel-gmmlib-${GMMLIB} https://github.com/intel/gmmlib.git
+          cd gmmlib
+          mkdir -p build && cd build
+          cmake .. \
+            -DCMAKE_INSTALL_PREFIX=${STAGING} \
+            -DCMAKE_BUILD_TYPE=Release
+          make -j$(nproc)
+          make install
+
+          echo "=== gmmlib 产物 ==="
+          ls -l ${STAGING}/lib/libigdgmm* || true
+
+      # ---------------- 3. 编译 media-driver (iHD) ----------------
       - name: 编译 Intel media-driver iHD
         run: |
           set -e
@@ -93,8 +117,12 @@ jobs:
           cd media-driver
           mkdir -p build && cd build
 
+          # 让 cmake 找到刚装进 staging 的 libva / gmmlib
+          export PKG_CONFIG_PATH="${STAGING}/lib/pkgconfig:${STAGING}/lib64/pkgconfig:${PKG_CONFIG_PATH}"
+
           cmake .. \
             -DCMAKE_INSTALL_PREFIX=${STAGING} \
+            -DCMAKE_PREFIX_PATH=${STAGING} \
             -DCMAKE_BUILD_TYPE=Release \
             -DLIBVA_DRIVERS_PATH=${STAGING}/lib/dri \
             -DBUILD_CMRTLIB=OFF \
@@ -123,7 +151,7 @@ jobs:
           file "$IHD"
           ldd "$IHD" || true
 
-      # ---------------- 3. 下载 Jellyfin SPK ----------------
+      # ---------------- 4. 下载 Jellyfin SPK ----------------
       - name: 下载 Jellyfin SPK
         run: |
           set -e
@@ -161,7 +189,7 @@ jobs:
 
           echo "✅ 已获取：$(ls -lh jellyfin-base.spk)"
 
-      # ---------------- 4. 注入驱动并重新打包 SPK ----------------
+      # ---------------- 5. 注入驱动并重新打包 SPK ----------------
       - name: 解包 SPK 并注入驱动
         run: |
           set -e
@@ -192,43 +220,19 @@ jobs:
         run: |
           set -e
           cd ${GITHUB_WORKSPACE}/out/spkwork
-          mkdir -p scripts
+          mkdir -p scripts conf
 
-          # 保留原 postinst 内容，前置驱动部署逻辑
+          # 保留原 postinst 正文（去掉 shebang），前置驱动部署逻辑
           if [ -f scripts/postinst ]; then
             tail -n +2 scripts/postinst > /tmp/orig_postinst || true
           else
             : > /tmp/orig_postinst
           fi
-
-          cat > scripts/postinst <<'EOS'
-#!/bin/sh
-# ===== 自动注入：部署 Intel iHD VAAPI 驱动 =====
-PKG_DIR="/var/packages/Jellyfin/target"
-DRI_DIR="/usr/lib/x86_64-linux-gnu/dri"
-LIB_DIR="/usr/lib/x86_64-linux-gnu"
-
-if [ -d "${PKG_DIR}/bin/ihd" ]; then
-    mkdir -p "${DRI_DIR}"
-    cp -f "${PKG_DIR}/bin/ihd/"*.so* "${DRI_DIR}/" 2>/dev/null || true
-    cp -f "${PKG_DIR}/bin/ihd/libva"*.so* "${LIB_DIR}/" 2>/dev/null || true
-    chmod 755 "${DRI_DIR}/iHD_drv_video.so" 2>/dev/null || true
-    ldconfig 2>/dev/null || true
-    echo "iHD driver deployed to ${DRI_DIR}"
-fi
-EOS
-          cat /tmp/orig_postinst >> scripts/postinst
+          cat ${GITHUB_WORKSPACE}/.github/ci/postinst.pre.sh /tmp/orig_postinst > scripts/postinst
           chmod 755 scripts/postinst
 
-          # 写入环境变量配置（DSM7 服务启动时读取）
-          mkdir -p conf
-          cat > conf/privilege <<'EOS'
-{
-  "defaults": {
-    "run-as": "package"
-  }
-}
-EOS
+          # 仅在原包缺 conf/privilege 时补一份，避免覆盖官方配置
+          [ -f conf/privilege ] || cp ${GITHUB_WORKSPACE}/.github/ci/privilege.json conf/privilege
 
           echo "postinst 已改写"
 
@@ -269,7 +273,7 @@ EOS
           tar -czf ihd-driver-standalone.tar.gz -C ${STAGING}/lib .
           echo "✅ 驱动独立包：$(ls -lh ihd-driver-standalone.tar.gz)"
 
-      # ---------------- 5. 上传产物 ----------------
+      # ---------------- 6. 上传产物 ----------------
       - name: Upload SPK
         uses: actions/upload-artifact@v4
         with:
