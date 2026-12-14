@@ -72,7 +72,7 @@ jobs:
             build-essential cmake pkg-config autoconf automake libtool \
             libdrm-dev libx11-dev libxext-dev libxfixes-dev \
             python3 python3-mako python3-pil \
-            git wget curl xz-utils file binutils
+            git ca-certificates wget curl xz-utils file binutils
           echo "glibc: $(ldd --version | head -1)"
           echo "cmake: $(cmake --version | head -1)"
           mkdir -p "${STAGING}" "${SRCROOT}"
