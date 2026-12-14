@@ -1,0 +1,20 @@
+#!/bin/sh
+# 安装后：准备数据/配置/缓存/日志目录
+# 本脚本以套件账号运行，只能操作套件自己的目录
+set -e
+
+PKG_NAME="jellyfin"
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/$PKG_NAME/var}"
+PKG_DEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG_NAME/target}"
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+# 数据目录：容器改成原生进程后，所有可写内容都在这里
+for d in data config cache log run; do
+    mkdir -p "$PKG_VAR/$d" 2>/dev/null || true
+done
+
+# 便携版自带的入口与 ffmpeg 需要可执行位（解压/打包过程可能丢失）
+chmod 755 "$PKG_DEST/jellyfin/jellyfin" "$PKG_DEST/ffmpeg/ffmpeg" "$PKG_DEST/ffmpeg/ffprobe" 2>/dev/null || true
+
+exit 0

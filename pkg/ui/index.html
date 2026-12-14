@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="images/app_32.png">
+<title>Jellyfin</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    background: #f5f7fb;
+    color: #101828;
+  }
+  .box { text-align: center; }
+  .box img { width: 72px; height: 72px; border-radius: 16px; }
+  .box p { margin: 14px 0 6px; font-size: 14px; color: #475467; }
+  .box a { font-size: 13px; color: #7c4dff; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="box">
+  <img src="images/app_72.png" alt="Jellyfin">
+  <p>正在打开 Jellyfin…</p>
+  <a id="link" href="#">点击这里手动打开</a>
+</div>
+<script>
+  (function () {
+    var url = 'http://' + location.hostname + ':8096/';
+    document.getElementById('link').href = url;
+    setTimeout(function () { location.replace(url); }, 300);
+  })();
+</script>
+</body>
+</html>

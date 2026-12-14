@@ -1,291 +1,242 @@
 name: Build Jellyfin iHD VAAPI SPK for Synology DSM7
 
 # ============================================================================
-# 用途：在 GitHub Actions 上自动编译 Intel iHD 驱动 + libva，
-#       并把 SynoCommunity 的 Jellyfin SPK 重新打包成自带驱动的版本。
+# 用途：在 GitHub Actions 上编译 Intel libva / gmmlib / iHD 驱动，
+#       再把 Jellyfin 官方 portable 包组装成自带驱动的 DSM7 套件。
 #
-# 产出：jellyfin-ihd-<版本>-<arch>.spk（可直接在 DSM7 套件中心手动安装）
+# 产出：dist/jellyfin-ihd-<版本>.spk（DSM 套件中心手动安装）
 #
-# 使用：仓库 → Actions → 本 workflow → Run workflow
+# 说明：
+#   - 编译在 debian:bullseye 容器内进行（glibc 2.31，与 DSM 7 对齐），
+#     避免 ubuntu runner 的 glibc 2.35 导致 .so 在群晖上加载失败。
+#   - 驱动不打进系统目录，随套件放在 pkg/ihd/ 下，
+#     由 scripts/start-stop-status 通过 LIBVA_DRIVERS_PATH 指定。
 # ============================================================================
 
 on:
   workflow_dispatch:
     inputs:
+      jellyfin_version:
+        description: "Jellyfin 版本（官方 portable，需存在于 repo.jellyfin.org）"
+        required: false
+        default: "10.11.11"
+      ffmpeg_version:
+        description: "jellyfin-ffmpeg 版本（形如 7.1.4-3）"
+        required: false
+        default: "7.1.4-3"
+      spk_revision:
+        description: "套件版本号后缀（纯数字，最终版本 = Jellyfin版本-该值）"
+        required: false
+        default: "100"
       libva_version:
         description: "libva 版本"
         required: false
         default: "2.20.0"
-      media_driver_version:
-        description: "Intel media-driver (iHD) 版本"
-        required: false
-        default: "23.1.1"
       gmmlib_version:
         description: "Intel gmmlib 版本（iHD 编译依赖）"
         required: false
         default: "22.3.5"
-      jellyfin_spk_url:
-        description: "Jellyfin SPK 源地址（留空用默认 SynoCommunity）"
+      media_driver_version:
+        description: "Intel media-driver (iHD) 版本"
+        required: false
+        default: "23.1.1"
+      syno_arch:
+        description: "覆盖 INFO 架构列表（留空=用仓库 INFO 的 x86 全列表）"
         required: false
         default: ""
-      syno_arch:
-        description: "群晖架构（SA6400=epyc7002，DS918+=apollolake，DS920+/DS923+=geminilake）"
-        required: false
-        default: "epyc7002"
-      syno_min_ver:
-        description: "最低 DSM 版本"
-        required: false
-        default: "7.0-40000"
 
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    container:
+      image: debian:bullseye
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      STAGING: /tmp/staging
+      SRCROOT: /tmp/src
 
     steps:
-      # ---------------- 环境准备 ----------------
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: 安装编译依赖
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake meson ninja-build pkg-config \
-            autoconf automake libtool \
+          set -e
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config autoconf automake libtool \
             libdrm-dev libx11-dev libxext-dev libxfixes-dev \
-            python3-mako python3-setuptools python3-pip \
-            wget curl unzip xz-utils file
-          echo "编译依赖安装完成"
+            python3 python3-mako python3-pil \
+            git wget curl xz-utils file binutils
+          echo "glibc: $(ldd --version | head -1)"
+          echo "cmake: $(cmake --version | head -1)"
+          mkdir -p "${STAGING}" "${SRCROOT}"
 
-      - name: 准备 staging 目录
-        run: |
-          echo "STAGING=${GITHUB_WORKSPACE}/staging" >> $GITHUB_ENV
-          echo "OUT=${GITHUB_WORKSPACE}/out" >> $GITHUB_ENV
-          mkdir -p ${GITHUB_WORKSPACE}/staging/lib/dri
-          mkdir -p ${GITHUB_WORKSPACE}/out
-          mkdir -p ${GITHUB_WORKSPACE}/src
-
-      # ---------------- 1. 编译 libva ----------------
+      # ---------------- 1. libva ----------------
       - name: 编译 libva
         run: |
           set -e
-          cd ${GITHUB_WORKSPACE}/src
-          LIBVA=${{ github.event.inputs.libva_version }}
-          echo "编译 libva ${LIBVA}"
-
-          git clone --depth 1 --branch ${LIBVA} https://github.com/intel/libva.git
+          LIBVA="${{ github.event.inputs.libva_version }}"
+          cd "${SRCROOT}"
+          git clone --depth 1 --branch "${LIBVA}" https://github.com/intel/libva.git
           cd libva
-          ./autogen.sh --prefix=${STAGING} \
-            --disable-x11 --disable-wayland --disable-glx \
-            --disable-docs
-          make -j$(nproc)
+          NOCONFIGURE=1 ./autogen.sh
+          ./configure --prefix="${STAGING}" --disable-x11 --disable-wayland --disable-glx
+          make -j"$(nproc)"
           make install
-
           echo "=== libva 产物 ==="
-          ls -l ${STAGING}/lib/ | grep -E "libva" || true
+          ls -l "${STAGING}"/lib/libva*
 
-      # ---------------- 2. 编译 gmmlib（iHD 的编译依赖） ----------------
-      - name: 编译 Intel gmmlib
+      # ---------------- 2. gmmlib ----------------
+      - name: 编译 gmmlib
         run: |
           set -e
-          cd ${GITHUB_WORKSPACE}/src
-          GMMLIB=${{ github.event.inputs.gmmlib_version }}
-          echo "编译 gmmlib ${GMMLIB}"
-
-          git clone --depth 1 --branch intel-gmmlib-${GMMLIB} https://github.com/intel/gmmlib.git
-          cd gmmlib
-          mkdir -p build && cd build
-          cmake .. \
-            -DCMAKE_INSTALL_PREFIX=${STAGING} \
+          GMMLIB="${{ github.event.inputs.gmmlib_version }}"
+          cd "${SRCROOT}"
+          git clone --depth 1 --branch "intel-gmmlib-${GMMLIB}" https://github.com/intel/gmmlib.git
+          cmake -S gmmlib -B gmmlib/build \
+            -DCMAKE_INSTALL_PREFIX="${STAGING}" \
             -DCMAKE_BUILD_TYPE=Release
-          make -j$(nproc)
-          make install
-
+          cmake --build gmmlib/build -j"$(nproc)"
+          cmake --install gmmlib/build
           echo "=== gmmlib 产物 ==="
-          ls -l ${STAGING}/lib/libigdgmm* || true
+          ls -l "${STAGING}"/lib/libigdgmm*
 
-      # ---------------- 3. 编译 media-driver (iHD) ----------------
+      # ---------------- 3. media-driver (iHD) ----------------
       - name: 编译 Intel media-driver iHD
         run: |
           set -e
-          cd ${GITHUB_WORKSPACE}/src
-          MD=${{ github.event.inputs.media_driver_version }}
-          echo "编译 media-driver ${MD}"
-
-          git clone --depth 1 --branch intel-media-${MD} https://github.com/intel/media-driver.git
-          cd media-driver
-          mkdir -p build && cd build
-
-          # 让 cmake 找到刚装进 staging 的 libva / gmmlib
+          MD="${{ github.event.inputs.media_driver_version }}"
+          cd "${SRCROOT}"
+          git clone --depth 1 --branch "intel-media-${MD}" https://github.com/intel/media-driver.git
           export PKG_CONFIG_PATH="${STAGING}/lib/pkgconfig:${STAGING}/lib64/pkgconfig:${PKG_CONFIG_PATH}"
-
-          cmake .. \
-            -DCMAKE_INSTALL_PREFIX=${STAGING} \
-            -DCMAKE_PREFIX_PATH=${STAGING} \
+          cmake -S media-driver -B media-driver/build \
+            -DCMAKE_INSTALL_PREFIX="${STAGING}" \
+            -DCMAKE_PREFIX_PATH="${STAGING}" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DLIBVA_DRIVERS_PATH=${STAGING}/lib/dri \
+            -DLIBVA_DRIVERS_PATH="${STAGING}/lib/dri" \
             -DBUILD_CMRTLIB=OFF \
             -DENABLE_KERNELS=ON \
             -DENABLE_NONFREE_KERNELS=ON \
             -DMEDIA_BUILD_FATAL_WARNINGS=OFF
-
-          make -j$(nproc)
-          make install
-
+          cmake --build media-driver/build -j"$(nproc)"
+          cmake --install media-driver/build
           echo "=== iHD 产物 ==="
-          find ${STAGING} -name "*iHD*" -o -name "*.so*" | head -30
-          ls -lh ${STAGING}/lib/dri/ || true
+          ls -lh "${STAGING}/lib/dri/"
 
-      - name: 校验编译产物
+      - name: 校验驱动 ABI
         run: |
           set -e
-          IHD=$(find ${STAGING} -name "iHD_drv_video.so*" | head -1)
-          if [ -z "$IHD" ]; then
+          IHD=$(find "${STAGING}" -name 'iHD_drv_video.so' | head -1)
+          if [ -z "${IHD}" ]; then
             echo "❌ 没有编译出 iHD_drv_video.so"
-            find ${STAGING} -type f | head -50
+            find "${STAGING}" -type f | head -50
             exit 1
           fi
-          echo "✅ 找到驱动：$IHD"
-          echo "IHD_PATH=$IHD" >> $GITHUB_ENV
-          file "$IHD"
-          ldd "$IHD" || true
+          echo "✅ 驱动：${IHD}"
+          file "${IHD}"
+          echo "=== 依赖的 GLIBC 版本（需 ≤ 2.31 才能跑在 DSM 7）==="
+          objdump -T "${IHD}" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -5 || true
+          echo "=== 未解析依赖 ==="
+          ldd "${IHD}" || true
 
-      # ---------------- 4. 下载 Jellyfin SPK ----------------
-      - name: 下载 Jellyfin SPK
+      # ---------------- 4. 下载官方 Jellyfin ----------------
+      - name: 下载 Jellyfin 便携版与 jellyfin-ffmpeg
         run: |
           set -e
-          cd ${GITHUB_WORKSPACE}/out
-          ARCH="${{ github.event.inputs.syno_arch }}"
-          CUSTOM_URL="${{ github.event.inputs.jellyfin_spk_url }}"
+          JF="${{ github.event.inputs.jellyfin_version }}"
+          FF="${{ github.event.inputs.ffmpeg_version }}"
+          JF_URL="https://repo.jellyfin.org/files/server/linux/stable/v${JF}/amd64/jellyfin_${JF}-amd64.tar.gz"
+          FF_URL="https://repo.jellyfin.org/files/ffmpeg/linux/latest-7.x/amd64/jellyfin-ffmpeg_${FF}_portable_linux64-gpl.tar.xz"
 
-          if [ -n "$CUSTOM_URL" ]; then
-            echo "使用自定义地址：$CUSTOM_URL"
-            wget -q --timeout=60 --tries=3 -O jellyfin-base.spk "$CUSTOM_URL" || {
-              echo "❌ 自定义地址下载失败"; exit 1; }
-          else
-            echo "尝试 SynoCommunity 官方源"
-            # SynoCommunity 包索引
-            for URL in \
-              "https://packages.synocommunity.com/jellyfin/" \
-              "https://packages.synocommunity.com/?arch=${ARCH}&build=0"; do
-              echo "---- 尝试 $URL ----"
-              wget -qO- --timeout=30 "$URL" > pkg.json 2>/dev/null || continue
-              LINK=$(grep -oE 'https?://[^"]*jellyfin[^"]*\.spk' pkg.json | head -1)
-              if [ -n "$LINK" ]; then
-                echo "找到下载直链：$LINK"
-                wget -q --timeout=120 -O jellyfin-base.spk "$LINK" && break
-              fi
-            done
+          echo "---- ${JF_URL}"
+          curl -fL --retry 3 --retry-delay 5 -o /tmp/jellyfin.tar.gz "${JF_URL}"
+          echo "---- ${FF_URL}"
+          curl -fL --retry 3 --retry-delay 5 -o /tmp/ffmpeg.tar.xz "${FF_URL}"
+
+          cd "${GITHUB_WORKSPACE}"
+          tar -xzf /tmp/jellyfin.tar.gz -C pkg
+          mkdir -p pkg/ffmpeg
+          tar -xJf /tmp/ffmpeg.tar.xz -C pkg/ffmpeg
+
+          [ -x pkg/jellyfin/jellyfin ] || { echo "❌ jellyfin 可执行文件缺失"; ls -l pkg; exit 1; }
+          [ -f pkg/ffmpeg/ffmpeg ] || { echo "❌ ffmpeg 缺失"; ls -l pkg/ffmpeg; exit 1; }
+          echo "✅ jellyfin: $(du -sh pkg/jellyfin | cut -f1) / ffmpeg: $(du -sh pkg/ffmpeg | cut -f1)"
+
+      # ---------------- 5. 注入驱动 ----------------
+      - name: 把 iHD 驱动放进套件
+        run: |
+          set -e
+          cd "${GITHUB_WORKSPACE}"
+          rm -rf pkg/ihd
+          mkdir -p pkg/ihd/dri pkg/ihd/lib
+          cp -a "${STAGING}"/lib/dri/*.so* pkg/ihd/dri/
+          cp -a "${STAGING}"/lib/libva*.so*    pkg/ihd/lib/
+          cp -a "${STAGING}"/lib/libigdgmm.so* pkg/ihd/lib/
+          # DSM 不保证有这些运行时库，一并带上（仅对该套件进程生效）
+          cp -L /usr/lib/x86_64-linux-gnu/libdrm.so.2 pkg/ihd/lib/
+          cp -L /usr/lib/x86_64-linux-gnu/libstdc++.so.6 pkg/ihd/lib/
+          cp -L /usr/lib/x86_64-linux-gnu/libgcc_s.so.1 pkg/ihd/lib/
+          echo "=== 套件内驱动 ==="
+          ls -lh pkg/ihd/dri pkg/ihd/lib
+
+      # ---------------- 6. 生成图标 + 打包 ----------------
+      - name: 生成图标
+        run: |
+          set -e
+          cd "${GITHUB_WORKSPACE}"
+          python3 make_icons.py
+          ls -l PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG
+
+      - name: 打包 SPK
+        run: |
+          set -e
+          cd "${GITHUB_WORKSPACE}"
+          export COPYFILE_DISABLE=1
+
+          JF="${{ github.event.inputs.jellyfin_version }}"
+          REV="${{ github.event.inputs.spk_revision }}"
+          ARCH_OVERRIDE="${{ github.event.inputs.syno_arch }}"
+          NEW_VER="${JF}-${REV}"
+
+          sed -i "s/^version=.*/version=\"${NEW_VER}\"/" INFO
+          if [ -n "${ARCH_OVERRIDE}" ]; then
+            sed -i "s/^arch=.*/arch=\"${ARCH_OVERRIDE}\"/" INFO
           fi
+          chmod 755 scripts/*
 
-          if [ ! -s jellyfin-base.spk ]; then
-            echo "⚠️ 自动获取 Jellyfin SPK 失败"
-            echo "👉 请手动下载后填入 jellyfin_spk_url 参数重跑"
-            echo "   下载页：https://packages.synocommunity.com/"
-            echo "   或 GitHub 搜 SynoCommunity/spksrc 的 jellyfin release"
-            exit 1
-          fi
+          echo "=== INFO ==="
+          cat INFO
 
-          echo "✅ 已获取：$(ls -lh jellyfin-base.spk)"
+          rm -rf dist package.tgz
+          mkdir -p dist
+          tar -czf package.tgz --format=ustar --exclude='.DS_Store' -C pkg .
 
-      # ---------------- 5. 注入驱动并重新打包 SPK ----------------
-      - name: 解包 SPK 并注入驱动
-        run: |
-          set -e
-          cd ${GITHUB_WORKSPACE}/out
-          rm -rf spkwork && mkdir spkwork && cd spkwork
+          CHECKSUM=$(md5sum package.tgz | cut -d' ' -f1)
+          INFO_DIR=$(mktemp -d)
+          grep -v '^checksum=' INFO > "${INFO_DIR}/INFO"
+          printf 'checksum="%s"\n' "${CHECKSUM}" >> "${INFO_DIR}/INFO"
 
-          # SPK 本质是 tar
-          tar -xf ../jellyfin-base.spk
-          echo "=== SPK 结构 ==="
-          ls -la
+          SPK="dist/jellyfin-ihd-${NEW_VER}.spk"
+          tar -cf "${SPK}" --format=ustar --exclude='.DS_Store' \
+            -C "${INFO_DIR}" INFO \
+            -C "${GITHUB_WORKSPACE}" package.tgz PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG scripts conf
 
-          [ -f package.tgz ] || { echo "❌ 没有 package.tgz"; exit 1; }
+          echo "✅ 打包完成：$(ls -lh "${SPK}") （package.tgz checksum: ${CHECKSUM}）"
+          tar -tf "${SPK}" | head -20
+          echo "SPK_PATH=${GITHUB_WORKSPACE}/${SPK}" >> "${GITHUB_ENV}"
 
-          mkdir -p pkg && tar -xzf package.tgz -C pkg
-
-          # 把驱动塞进包内 bin 目录
-          mkdir -p pkg/bin/ihd
-          cp -a ${STAGING}/lib/dri/. pkg/bin/ihd/ 2>/dev/null || true
-          cp -a ${STAGING}/lib/libva*.so* pkg/bin/ihd/ 2>/dev/null || true
-
-          echo "=== 塞入内容 ==="
-          ls -lh pkg/bin/ihd/
-
-          # 重打 package.tgz
-          tar -czf package.tgz -C pkg .
-
-      - name: 改写 postinst 部署驱动
-        run: |
-          set -e
-          cd ${GITHUB_WORKSPACE}/out/spkwork
-          mkdir -p scripts conf
-
-          # 保留原 postinst 正文（去掉 shebang），前置驱动部署逻辑
-          if [ -f scripts/postinst ]; then
-            tail -n +2 scripts/postinst > /tmp/orig_postinst || true
-          else
-            : > /tmp/orig_postinst
-          fi
-          cat ${GITHUB_WORKSPACE}/.github/ci/postinst.pre.sh /tmp/orig_postinst > scripts/postinst
-          chmod 755 scripts/postinst
-
-          # 仅在原包缺 conf/privilege 时补一份，避免覆盖官方配置
-          [ -f conf/privilege ] || cp ${GITHUB_WORKSPACE}/.github/ci/privilege.json conf/privilege
-
-          echo "postinst 已改写"
-
-      - name: 修改 INFO 版本号
-        run: |
-          set -e
-          cd ${GITHUB_WORKSPACE}/out/spkwork
-          ARCH="${{ github.event.inputs.syno_arch }}"
-          MINVER="${{ github.event.inputs.syno_min_ver }}"
-
-          if [ -f INFO ]; then
-            sed -i "s/^arch=.*/arch=\"${ARCH}\"/" INFO
-            sed -i "s/^os_min_ver=.*/os_min_ver=\"${MINVER}\"/" INFO
-            # 版本号加后缀，避免和官方包冲突
-            OLD_VER=$(grep -oP '^version="\K[^"]+' INFO | head -1)
-            sed -i "s/^version=.*/version=\"${OLD_VER}-ihd\"/" INFO
-            echo "=== INFO ==="
-            cat INFO
-          else
-            echo "❌ 缺 INFO 文件"; exit 1
-          fi
-
-      - name: 重新打包 SPK
-        run: |
-          set -e
-          cd ${GITHUB_WORKSPACE}/out/spkwork
-          OUT_NAME="jellyfin-ihd-${{ github.event.inputs.media_driver_version }}-${{ github.event.inputs.syno_arch }}.spk"
-          tar -cf "../${OUT_NAME}" *
-          cd ..
-          echo "✅ 打包完成：$(ls -lh ${OUT_NAME})"
-          echo "SPK_FILE=${OUT_NAME}" >> $GITHUB_ENV
-          tar -tf "${OUT_NAME}" | head -20
-
-      - name: 附加驱动单独包（备用）
-        run: |
-          set -e
-          cd ${GITHUB_WORKSPACE}/out
-          tar -czf ihd-driver-standalone.tar.gz -C ${STAGING}/lib .
-          echo "✅ 驱动独立包：$(ls -lh ihd-driver-standalone.tar.gz)"
-
-      # ---------------- 6. 上传产物 ----------------
       - name: Upload SPK
         uses: actions/upload-artifact@v4
         with:
           name: jellyfin-ihd-spk
-          path: |
-            out/*.spk
-            out/ihd-driver-standalone.tar.gz
+          path: dist/*.spk
           retention-days: 30
 
       - name: 汇总
         if: always()
         run: |
           echo "==== 构建结果 ===="
-          ls -lh ${GITHUB_WORKSPACE}/out/ || true
+          ls -lh dist/ 2>/dev/null || true
 #（注：内容由AI生成）

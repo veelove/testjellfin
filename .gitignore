@@ -1,1 +1,8 @@
 .DS_Store
+PACKAGE_ICON.PNG
+PACKAGE_ICON_256.PNG
+dist/
+package.tgz
+pkg/jellyfin/
+pkg/ffmpeg/
+pkg/ihd/

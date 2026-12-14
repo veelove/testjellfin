@@ -1,0 +1,15 @@
+#!/bin/sh
+# 升级前：停止旧版本进程，避免升级过程中程序文件被占用
+# DSM 升级安装要求本脚本存在，缺失会以 261 拒绝并提示“套件文件格式不正确”
+PKG_NAME="jellyfin"
+PKG_DEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG_NAME/target}"
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+if [ -x "$PKG_DEST/scripts/start-stop-status" ]; then
+    "$PKG_DEST/scripts/start-stop-status" stop 2>/dev/null || true
+fi
+
+pkill -f "$PKG_DEST/jellyfin/jellyfin" 2>/dev/null || true
+
+exit 0

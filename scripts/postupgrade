@@ -1,0 +1,11 @@
+#!/bin/sh
+# 升级后：修正可执行位（解包/打包过程可能丢失）
+# DSM 升级安装要求本脚本存在，缺失会以 261 拒绝并提示“套件文件格式不正确”
+PKG_NAME="jellyfin"
+PKG_DEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG_NAME/target}"
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+chmod 755 "$PKG_DEST/jellyfin/jellyfin" "$PKG_DEST/ffmpeg/ffmpeg" "$PKG_DEST/ffmpeg/ffprobe" 2>/dev/null || true
+
+exit 0

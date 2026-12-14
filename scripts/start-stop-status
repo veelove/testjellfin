@@ -1,0 +1,78 @@
+#!/bin/sh
+# 套件启动/停止/状态查询：以套件账号直接运行 Jellyfin 原生进程（不使用 Docker）
+PKG_NAME="jellyfin"
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/$PKG_NAME/var}"
+PKG_DEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG_NAME/target}"
+PID_FILE="$PKG_VAR/run/jellyfin.pid"
+BIN="$PKG_DEST/jellyfin/jellyfin"
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+# 让 Jellyfin 在 PATH 里找到内置 ffmpeg
+export PATH="$PKG_DEST/ffmpeg:$PATH"
+
+export JELLYFIN_DATA_DIR="$PKG_VAR/data"
+export JELLYFIN_CONFIG_DIR="$PKG_VAR/config"
+export JELLYFIN_CACHE_DIR="$PKG_VAR/cache"
+export JELLYFIN_LOG_DIR="$PKG_VAR/log"
+export JELLYFIN_WEB_DIR="$PKG_DEST/jellyfin/jellyfin-web"
+export JELLYFIN_FFMPEG="$PKG_DEST/ffmpeg/ffmpeg"
+export FONTCONFIG_PATH=/etc/fonts
+
+# Intel iHD VAAPI 驱动：随套件分发在 ihd/ 下，不打进系统目录，
+# 通过环境变量让 libva（ffmpeg 内置）直接从这里加载。
+if [ -d "$PKG_DEST/ihd/dri" ]; then
+    export LIBVA_DRIVER_NAME=iHD
+    export LIBVA_DRIVERS_PATH="$PKG_DEST/ihd/dri"
+    export LD_LIBRARY_PATH="$PKG_DEST/ihd/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+is_running() {
+    [ -f "$PID_FILE" ] || return 1
+    pid=$(cat "$PID_FILE" 2>/dev/null)
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+case "$1" in
+    start)
+        if is_running; then
+            exit 0
+        fi
+        mkdir -p "$PKG_VAR"/data "$PKG_VAR"/config "$PKG_VAR"/cache "$PKG_VAR"/log "$PKG_VAR"/run
+        [ -x "$BIN" ] || chmod 755 "$BIN" 2>/dev/null || true
+        cd "$PKG_DEST/jellyfin" || exit 1
+        nohup "$BIN" >>"$PKG_VAR/log/stdout.log" 2>&1 &
+        echo $! > "$PID_FILE"
+        ;;
+    stop)
+        if is_running; then
+            pid=$(cat "$PID_FILE" 2>/dev/null)
+            kill "$pid" 2>/dev/null || true
+            i=0
+            while [ "$i" -lt 30 ]; do
+                i=$((i + 1))
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 1
+            done
+            kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+        fi
+        rm -f "$PID_FILE"
+        ;;
+    restart)
+        "$0" stop
+        "$0" start
+        ;;
+    status)
+        is_running
+        ;;
+    log)
+        echo "Jellyfin 管理页面: http://<NAS-IP>:8096/"
+        echo "首次访问会在网页里创建管理员账号"
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status|log}"
+        exit 1
+        ;;
+esac
+
+exit 0

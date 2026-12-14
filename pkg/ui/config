@@ -1,0 +1,12 @@
+{
+  ".url": {
+    "com.vee.jellyfin": {
+      "allUsers": true,
+      "desc": "Jellyfin 媒体服务器",
+      "icon": "images/app_{0}.png",
+      "title": "Jellyfin",
+      "type": "url",
+      "url": "webman/3rdparty/jellyfin/index.html"
+    }
+  }
+}
