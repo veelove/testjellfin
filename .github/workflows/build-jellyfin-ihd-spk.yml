@@ -179,9 +179,14 @@ jobs:
           cp -a "${STAGING}"/lib/libva*.so*    pkg/ihd/lib/
           cp -a "${STAGING}"/lib/libigdgmm.so* pkg/ihd/lib/
           # DSM 不保证有这些运行时库，一并带上（仅对该套件进程生效）
-          cp -L /usr/lib/x86_64-linux-gnu/libdrm.so.2 pkg/ihd/lib/
-          cp -L /usr/lib/x86_64-linux-gnu/libstdc++.so.6 pkg/ihd/lib/
-          cp -L /usr/lib/x86_64-linux-gnu/libgcc_s.so.1 pkg/ihd/lib/
+          for lib in libdrm.so.2 libstdc++.so.6 libgcc_s.so.1; do
+            src=$(find /usr/lib /lib -name "${lib}" -print -quit 2>/dev/null)
+            if [ -n "${src}" ]; then
+              cp -L "${src}" pkg/ihd/lib/
+            else
+              echo "⚠️ 容器内未找到 ${lib}，将依赖 DSM 系统库"
+            fi
+          done
           echo "=== 套件内驱动 ==="
           ls -lh pkg/ihd/dri pkg/ihd/lib
 
